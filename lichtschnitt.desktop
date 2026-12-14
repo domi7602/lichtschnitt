@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Lichtschnitt
+Comment=Bildschirmbereich ausschneiden, skizzieren und Texte erkennen
+Exec=lichtschnitt
+Icon=lichtschnitt
+Terminal=false
+Categories=Graphics;Utility;
+Keywords=screenshot;snip;capture;ocr;ausschnitt;screenshot;
+StartupNotify=false
