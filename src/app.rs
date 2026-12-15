@@ -824,20 +824,23 @@ impl App {
             }
         }
 
-        let (pos, press_pos, pressed, down, released, key_events) = ctx.input(|i| {
-            let keys: Vec<(egui::Key, egui::Modifiers)> = i
-                .events
-                .iter()
-                .filter_map(|event| match event {
+        let (pos, press_pos, pressed, down, released, key_events, copy_event) = ctx.input(|i| {
+            let mut keys: Vec<(egui::Key, egui::Modifiers)> = Vec::new();
+            let mut copy_event = false;
+            for event in &i.events {
+                match event {
                     egui::Event::Key {
                         key,
                         pressed: true,
                         modifiers,
                         ..
-                    } => Some((*key, *modifiers)),
-                    _ => None,
-                })
-                .collect();
+                    } => keys.push((*key, *modifiers)),
+                    // egui-winit übersetzt Strg+C in Event::Copy statt in ein
+                    // Key-Ereignis mit Key::C (Strg+X/V entsprechend Cut/Paste).
+                    egui::Event::Copy => copy_event = true,
+                    _ => {}
+                }
+            }
             (
                 i.pointer.latest_pos(),
                 i.pointer.press_origin(),
@@ -845,6 +848,7 @@ impl App {
                 i.pointer.primary_down(),
                 i.pointer.primary_released(),
                 keys,
+                copy_event,
             )
         });
         let mods_of = |key: egui::Key| -> Option<egui::Modifiers> {
@@ -873,7 +877,7 @@ impl App {
             .map(|m| !m.ctrl && !m.command && !m.alt)
             .unwrap_or(false);
         let backspace = plain(egui::Key::Backspace);
-        let key_c = ctrl_key(egui::Key::C, false);
+        let key_c = copy_event || ctrl_key(egui::Key::C, false);
         let key_s = ctrl_key(egui::Key::S, false);
         let undo = ctrl_key(egui::Key::Z, false);
         let redo = ctrl_key(egui::Key::Z, true) || ctrl_key(egui::Key::Y, false);

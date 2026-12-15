@@ -7,7 +7,7 @@ description = "Snipping-Tool für Linux: ausschneiden, skizzieren und Texte erke
 
 [dependencies]
 egui = "0.34"
-egui-winit = { version = "0.34", default-features = false, features = ["wayland", "x11"] }
+egui-winit = { version = "0.34", default-features = false, features = ["clipboard", "wayland", "x11"] }
 egui_software_backend = { version = "0.0.3", default-features = false, features = ["std"] }
 winit = "0.30"
 softbuffer = { version = "0.4", default-features = false, features = ["x11", "x11-dlopen", "wayland", "wayland-dlopen"] }
