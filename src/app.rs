@@ -1172,7 +1172,7 @@ impl App {
         let Some(sel) = self.sel else {
             return;
         };
-        let png = match render::base_crop_png(&self.screen, sel) {
+        let png = match render::base_crop_png(&self.screen, sel, self.config.ocr_scale) {
             Ok(png) => png,
             Err(err) => {
                 self.toast_error(err);

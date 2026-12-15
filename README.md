@@ -10,7 +10,7 @@ Snipping-Tool für Linux (X11): Bildschirmbereich ausschneiden, direkt im Overla
 - **Skizzieren**: Rechteck, Ellipse, Pfeil, Freihandstift, Textmarker, Text und Mosaik (Bereich verpixeln). Sechs Farben, Strichstärke 1–12, Undo/Redo.
 - **Kopieren**: `Enter` oder `Strg+C`. Ein kleiner Helferprozess hält das Bild in der X11-Zwischenablage, bis ein anderes Programm sie übernimmt.
 - **Speichern**: `Strg+S` als PNG nach `~/Bilder/Schnipsel/Lichtschnitt_JJJJ-MM-TT_HH-MM-SS.png`.
-- **OCR**: `O` oder Knopf „OCR“ erkennt Text im Ausschnitt über Tesseract (Deutsch + Englisch voreingestellt). Das Ergebnis erscheint in einem Panel, ist editierbar und lässt sich kopieren oder als `.txt` speichern. Die Erkennung läuft auf dem unannotierten Ausschnitt, damit Striche nicht stören.
+- **OCR**: `O` oder Knopf „OCR“ erkennt Text im Ausschnitt über Tesseract (Deutsch + Englisch voreingestellt). Der Ausschnitt wird vorher um das 1,5-Fache vergrößert (`ocr_scale`), weil Tesseract kleine Bildschirmschrift auf skalierten Bildern deutlich zuverlässiger liest. Das Ergebnis erscheint in einem Panel, ist editierbar und lässt sich kopieren oder als `.txt` speichern. Die Erkennung läuft auf dem unannotierten Ausschnitt, damit Striche nicht stören.
 
 ## Bedienung
 
@@ -61,9 +61,10 @@ Fehlt Tesseract, meldet Lichtschnitt das im Editor; alles andere funktioniert we
 save_dir = "~/Bilder/Schnipsel"
 ocr_languages = "deu+eng"
 ocr_psm = 3
+ocr_scale = 1.5
 ```
 
-`ocr_psm` ist der Tesseract-Seitenmodus: `3` automatisch, `6` ein Textblock, `11` verstreuter Text (oft besser bei Bildschirmfotos mit verstreuten Beschriftungen).
+`ocr_psm` ist der Tesseract-Seitenmodus: `3` automatisch, `6` ein Textblock, `11` verstreuter Text (oft besser bei Bildschirmfotos mit verstreuten Beschriftungen). `ocr_scale` vergrößert den Ausschnitt vor der Erkennung (1.0 = aus, sinnvoll 1.0–3.0); 1.5 ist ein guter Kompromiss für normale Bildschirmschrift, für große Schrift reicht 1.0.
 
 ## Starten und bauen
 

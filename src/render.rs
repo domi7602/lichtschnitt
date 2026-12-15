@@ -4,7 +4,8 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
 use tiny_skia::{
-    Color, FillRule, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap, Stroke, Transform,
+    Color, FillRule, FilterQuality, LineCap, LineJoin, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, Stroke, Transform,
 };
 
 use crate::capture::ScreenImage;
@@ -118,9 +119,44 @@ pub fn render_selection(
     Ok(pm)
 }
 
+/// Skaliert ein Bild (Vorbereitung für die Texterkennung); 1.0 = unverändert.
+/// Werte werden auf 1.0–3.0 begrenzt.
+pub fn scale_pixmap(pm: &Pixmap, scale: f32) -> Result<Pixmap, String> {
+    let scale = if scale.is_finite() {
+        scale.clamp(1.0, 3.0)
+    } else {
+        1.0
+    };
+    if (scale - 1.0).abs() < 0.01 {
+        return Ok(pm.clone());
+    }
+    let w = ((pm.width() as f32 * scale).ceil() as u32).max(1);
+    let h = ((pm.height() as f32 * scale).ceil() as u32).max(1);
+    let mut out = Pixmap::new(w, h).ok_or_else(|| "Bild ist zu groß zum Skalieren".to_string())?;
+    let paint = PixmapPaint {
+        quality: FilterQuality::Bicubic,
+        ..PixmapPaint::default()
+    };
+    let transform =
+        Transform::from_scale(w as f32 / pm.width() as f32, h as f32 / pm.height() as f32);
+    out.draw_pixmap(0, 0, pm.as_ref(), &paint, transform, None);
+    Ok(out)
+}
+
+/// Skaliert PNG-Bytes (z. B. für `--ocr datei.png`).
+pub fn scale_png_bytes(png: &[u8], scale: f32) -> Result<Vec<u8>, String> {
+    let pm = Pixmap::decode_png(png).map_err(|err| format!("PNG nicht lesbar: {err}"))?;
+    let scaled = scale_pixmap(&pm, scale)?;
+    scaled
+        .encode_png()
+        .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
+}
+
 /// Nur der unannotierte Ausschnitt als PNG – Grundlage für die Texterkennung.
-pub fn base_crop_png(screen: &ScreenImage, sel: Rect) -> Result<Vec<u8>, String> {
+/// `scale` vergrößert den Ausschnitt vor der Übergabe an Tesseract.
+pub fn base_crop_png(screen: &ScreenImage, sel: Rect, scale: f32) -> Result<Vec<u8>, String> {
     let pm = base_crop_pixmap(screen, sel)?;
+    let pm = scale_pixmap(&pm, scale)?;
     pm.encode_png()
         .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
 }
@@ -559,6 +595,35 @@ mod tests {
             .filter(|p| p[0] < 100 && p[1] < 100 && p[2] < 100)
             .count();
         assert!(dark > 30, "erwarte Textpixel, fand {dark}");
+    }
+
+    #[test]
+    fn skalieren_aendert_masse_und_erhaelt_farbe() {
+        let screen = white_screen(40, 20);
+        let png = base_crop_png(&screen, Rect::new(0.0, 0.0, 40.0, 20.0), 1.5).unwrap();
+        let pm = Pixmap::decode_png(&png).unwrap();
+        assert_eq!((pm.width(), pm.height()), (60, 30));
+        assert_eq!(px(&pm, 30, 15), [255, 255, 255, 255]);
+
+        let png1 = base_crop_png(&screen, Rect::new(0.0, 0.0, 40.0, 20.0), 1.0).unwrap();
+        let pm1 = Pixmap::decode_png(&png1).unwrap();
+        assert_eq!((pm1.width(), pm1.height()), (40, 20));
+    }
+
+    #[test]
+    fn skalieren_begrenzt_auf_drei_und_faellt_bei_unsinn_zurueck() {
+        let pm = Pixmap::new(10, 10).unwrap();
+        let big = scale_pixmap(&pm, 99.0).unwrap();
+        assert_eq!(big.width(), 30);
+        let nan = scale_pixmap(&pm, f32::NAN).unwrap();
+        assert_eq!(nan.width(), 10);
+        let tiny = scale_pixmap(&pm, 0.2).unwrap();
+        assert_eq!(tiny.width(), 10);
+    }
+
+    #[test]
+    fn scale_png_bytes_lehnt_kaputte_daten_ab() {
+        assert!(scale_png_bytes(b"kein png", 1.5).is_err());
     }
 
     #[test]

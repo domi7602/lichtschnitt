@@ -15,6 +15,9 @@ pub struct Config {
     pub ocr_languages: String,
     /// Tesseract-Seitenmodus (3 = automatisch, 6 = ein Textblock, 11 = verstreut).
     pub ocr_psm: u32,
+    /// Vergrößerung des Ausschnitts vor der Texterkennung (1.0 = aus,
+    /// 1.5 = gut für Bildschirmtext mit kleiner Schrift; max. 3.0).
+    pub ocr_scale: f32,
 }
 
 impl Default for Config {
@@ -23,6 +26,7 @@ impl Default for Config {
             save_dir: DEFAULT_SAVE_DIR.to_string(),
             ocr_languages: "deu+eng".to_string(),
             ocr_psm: 3,
+            ocr_scale: 1.5,
         }
     }
 }
@@ -101,6 +105,7 @@ mod tests {
         assert_eq!(cfg.save_dir, "/tmp/snips");
         assert_eq!(cfg.ocr_languages, "deu+eng");
         assert_eq!(cfg.ocr_psm, 3);
+        assert_eq!(cfg.ocr_scale, 1.5);
     }
 
     #[test]
@@ -109,6 +114,7 @@ mod tests {
             save_dir: "~/Bilder/Test".into(),
             ocr_languages: "deu+eng+osd".into(),
             ocr_psm: 6,
+            ocr_scale: 2.0,
         };
         let text = toml::to_string(&cfg).unwrap();
         let back: Config = toml::from_str(&text).unwrap();

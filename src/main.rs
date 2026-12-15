@@ -98,7 +98,7 @@ fn run() -> Result<(), Box<dyn Error>> {
         if !path.is_file() {
             return Err(format!("Datei nicht gefunden: {}", path.display()).into());
         }
-        let text = ocr::ocr_file(&path, &config.ocr_languages, config.ocr_psm)?;
+        let text = ocr::ocr_path(&path, &config)?;
         println!("{text}");
         return Ok(());
     }

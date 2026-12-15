@@ -6,7 +6,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use crate::config::runtime_dir;
+use crate::config::{runtime_dir, Config};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum OcrError {
@@ -58,6 +58,22 @@ pub fn ocr_file(path: &Path, languages: &str, psm: u32) -> Result<String, OcrErr
             }
         }
     }
+}
+
+/// Erkennt Text in einer Bilddatei mit den Einstellungen aus der
+/// Konfiguration. PNGs werden vorher um `ocr_scale` vergrößert (Tesseract
+/// erkennt kleine Bildschirmschrift auf hochskalierten Bildern deutlich
+/// besser); andere Formate gehen unverändert an Tesseract.
+pub fn ocr_path(path: &Path, config: &Config) -> Result<String, OcrError> {
+    let scale = config.ocr_scale;
+    if scale.is_finite() && scale > 1.01 {
+        if let Ok(bytes) = fs::read(path) {
+            if let Ok(scaled) = crate::render::scale_png_bytes(&bytes, scale) {
+                return ocr_png_bytes(&scaled, &config.ocr_languages, config.ocr_psm);
+            }
+        }
+    }
+    ocr_file(path, &config.ocr_languages, config.ocr_psm)
 }
 
 /// Erkennt Text in PNG-Bytes: schreibt sie in ein temporäres Verzeichnis,
