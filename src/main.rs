@@ -3,7 +3,9 @@ mod capture;
 mod clipboard;
 mod config;
 mod export;
+mod gallery;
 mod geometry;
+mod launcher;
 mod ocr;
 mod render;
 mod runner;
@@ -19,7 +21,8 @@ const USAGE: &str = "\
 Lichtschnitt – Bildschirmbereich ausschneiden, skizzieren, Texte erkennen
 
 Verwendung:
-  lichtschnitt               Bereich auswählen und bearbeiten
+  lichtschnitt               Startfenster öffnen
+  lichtschnitt --region      Bereich auswählen und bearbeiten
   lichtschnitt --full        ganzen Bildschirm bearbeiten
   lichtschnitt --delay <s>   vor dem Aufnehmen <s> Sekunden warten
   lichtschnitt --ocr <bild>  Texterkennung für eine Bilddatei (Text nach stdout)
@@ -44,6 +47,7 @@ fn main() {
 fn run() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut full = false;
+    let mut region = false;
     let mut delay = 0u64;
     let mut ocr_path: Option<PathBuf> = None;
     let mut i = 0;
@@ -73,6 +77,10 @@ fn run() -> Result<(), Box<dyn Error>> {
                 ocr_path = Some(PathBuf::from(path));
                 i += 2;
             }
+            "--region" => {
+                region = true;
+                i += 1;
+            }
             "--full" => {
                 full = true;
                 i += 1;
@@ -94,6 +102,10 @@ fn run() -> Result<(), Box<dyn Error>> {
 
     let config = Config::load();
 
+    if !full && !region && delay == 0 && ocr_path.is_none() && args.is_empty() {
+        return runner::run(Box::new(launcher::Launcher::new(config)));
+    }
+
     if let Some(path) = ocr_path {
         if !path.is_file() {
             return Err(format!("Datei nicht gefunden: {}", path.display()).into());
@@ -110,5 +122,5 @@ fn run() -> Result<(), Box<dyn Error>> {
     let screen = capture::capture_screen()
         .map_err(|err| format!("Bildschirmfoto fehlgeschlagen (läuft nur unter X11): {err}"))?;
     let app = app::App::new(screen, config, full);
-    runner::run(app)
+    runner::run(Box::new(app))
 }

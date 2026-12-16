@@ -18,9 +18,33 @@ use winit::{
 
 use crate::app::App;
 
+/// Inhalt eines Fensters: Overlay-Editor oder Startfenster.
+pub trait Screen {
+    fn viewport(&self) -> ViewportBuilder;
+    /// `Some` = Fenster nach Erzeugung auf diese Größe/Position (0,0) zwingen.
+    fn forced_size(&self) -> Option<(u32, u32)>;
+    fn ui(&mut self, ui: &mut egui::Ui);
+    fn should_exit(&self) -> bool;
+}
+
+impl Screen for App {
+    fn viewport(&self) -> ViewportBuilder {
+        App::viewport(self)
+    }
+    fn forced_size(&self) -> Option<(u32, u32)> {
+        Some(self.screen_size())
+    }
+    fn ui(&mut self, ui: &mut egui::Ui) {
+        App::ui(self, ui)
+    }
+    fn should_exit(&self) -> bool {
+        self.should_exit
+    }
+}
+
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-pub fn run(app: App) -> Result<()> {
+pub fn run(app: Box<dyn Screen>) -> Result<()> {
     let events = EventLoop::<Instant>::with_user_event().build()?;
     let proxy = events.create_proxy();
     let ctx = Context::default();
@@ -62,7 +86,7 @@ impl Frame {
 }
 
 struct Desktop {
-    app: App,
+    app: Box<dyn Screen>,
     renderer: EguiSoftwareRender,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     input: egui_winit::State,
@@ -76,15 +100,16 @@ impl Desktop {
         ctx: &Context,
         events: &ActiveEventLoop,
         viewport: &ViewportBuilder,
-        app: App,
+        app: Box<dyn Screen>,
     ) -> Result<Self> {
-        let (sw, sh) = app.screen_size();
-        let window = Rc::new(egui_winit::create_window(ctx, events, viewport)?);
+                let window = Rc::new(egui_winit::create_window(ctx, events, viewport)?);
         // Unter Cinnamon/Muffin kam das Fenster trotz ViewportBuilder-Maßen in
         // 800×600 hoch (und `with_fullscreen` wurde ignoriert). Deshalb Größe
         // und Position nach der Erzeugung physikalisch explizit setzen.
-        window.set_outer_position(winit::dpi::PhysicalPosition::new(0, 0));
-        let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(sw, sh));
+        if let Some((sw, sh)) = app.forced_size() {
+            window.set_outer_position(winit::dpi::PhysicalPosition::new(0, 0));
+            let _ = window.request_inner_size(winit::dpi::PhysicalSize::new(sw, sh));
+        }
         window.focus_window();
         let display = softbuffer::Context::new(window.clone())?;
         let surface = softbuffer::Surface::new(&display, window.clone())?;
@@ -113,7 +138,7 @@ impl Desktop {
         let window = &self.window;
         let size = window.inner_size();
         let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return Ok(self.app.should_exit);
+            return Ok(self.app.should_exit());
         };
         let mut input = self.input.take_egui_input(window);
         let info = input.viewports.entry(ViewportId::ROOT).or_default();
@@ -163,14 +188,14 @@ impl Desktop {
                 &mut Vec::new(),
             );
         }
-        Ok(self.app.should_exit)
+        Ok(self.app.should_exit())
     }
 }
 
 struct Runner {
     ctx: Context,
     viewport: ViewportBuilder,
-    app: Option<App>,
+    app: Option<Box<dyn Screen>>,
     desktop: Option<Desktop>,
     error: Option<Box<dyn Error>>,
     next: Option<Instant>,

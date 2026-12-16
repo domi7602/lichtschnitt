@@ -53,6 +53,14 @@ impl Config {
         }
     }
 
+    pub fn save(&self) -> std::io::Result<()> {
+        let path = Self::path();
+        ensure_parent(&path)?;
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| std::io::Error::other(e))?;
+        std::fs::write(path, text)
+    }
+
     pub fn save_dir_path(&self) -> PathBuf {
         expand_tilde(&self.save_dir)
     }

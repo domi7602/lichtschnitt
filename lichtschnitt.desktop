@@ -3,8 +3,17 @@ Type=Application
 Name=Lichtschnitt
 Comment=Bildschirmbereich ausschneiden, skizzieren und Texte erkennen
 Exec=lichtschnitt
+Actions=Region;Full;
 Icon=lichtschnitt
 Terminal=false
 Categories=Graphics;Utility;
 Keywords=screenshot;snip;capture;ocr;ausschnitt;screenshot;
 StartupNotify=false
+
+[Desktop Action Region]
+Name=Bereich ausschneiden
+Exec=lichtschnitt --region
+
+[Desktop Action Full]
+Name=Ganzen Bildschirm aufnehmen
+Exec=lichtschnitt --full

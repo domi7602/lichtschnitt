@@ -31,7 +31,8 @@ Die Werkzeugleiste erscheint nach dem Aufziehen direkt unter (oder über) der Au
 ## Kommandozeile
 
 ```bash
-lichtschnitt               # Bereich auswählen
+lichtschnitt               # Startfenster (Aufnahme, Einstellungen, Verlauf)
+lichtschnitt --region      # direkt Bereich auswählen
 lichtschnitt --full        # ganzen Bildschirm bearbeiten
 lichtschnitt --delay 3     # 3 Sekunden warten (z. B. für Menüs)
 lichtschnitt --ocr bild.png   # nur Texterkennung, Text nach stdout
@@ -86,7 +87,7 @@ Für das System gibt es eine `PKGBUILD` (`lichtschnitt-git`), die Binary, `.desk
 ### Tastenkürzel in Cinnamon
 
 1. Systemeinstellungen → Tastatur → Tastenkürzel → **Benutzerdefinierte Tastenkürzel**
-2. Neu anlegen: Name „Lichtschnitt“, Befehl `lichtschnitt` (oder absoluter Pfad zur Binary), Tastenkombination z. B. `Super+Shift+S` oder `Druck`.
+2. Neu anlegen: Name „Lichtschnitt“, Befehl `lichtschnitt --region` (oder absoluter Pfad zur Binary), Tastenkombination z. B. `Super+Shift+S` oder `Druck`.
 3. Falls Cinnamons eigenes Screenshot-Kürzel auf `Druck` liegt, dieses vorher entfernen.
 
 > **Achtung bei `Super+Shift+S`:** Das Sound-Applet (Medienspieler in der Leiste) belegt diese Kombination standardmäßig für sein Menü – dann startet statt Lichtschnitt der Medienspieler. Das Kürzel dort leeren: Rechtsklick auf das Lautsprecher-Symbol → Einstellungen → bei „Menü anzeigen“ („Show menu“) die Belegung löschen (gespeichert als leerer Wert in `~/.config/cinnamon/spices/sound@cinnamon.org/11.json`). Die Änderung bleibt nach einem Neustart erhalten.

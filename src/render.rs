@@ -250,8 +250,10 @@ fn sk_rect(r: Rect) -> Option<tiny_skia::Rect> {
 }
 
 fn paint_for(color: Rgb, alpha: f32) -> Paint<'static> {
-    let mut paint = Paint::default();
-    paint.anti_alias = true;
+    let mut paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
     paint.set_color(Color::from_rgba8(
         color.r,
         color.g,
