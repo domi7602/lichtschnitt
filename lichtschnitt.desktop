@@ -7,7 +7,7 @@ Actions=Region;Full;
 Icon=lichtschnitt
 Terminal=false
 Categories=Graphics;Utility;
-Keywords=screenshot;snip;capture;ocr;ausschnitt;screenshot;
+Keywords=bildschirmfoto;ausschnitt;schnipsel;texterkennung;screenshot;snip;capture;ocr;
 StartupNotify=false
 
 [Desktop Action Region]

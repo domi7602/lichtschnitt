@@ -86,7 +86,7 @@ impl Launcher {
         v.widgets.inactive.bg_stroke = Stroke::NONE;
         v.widgets.hovered.bg_fill = CARD_HOVER;
         v.widgets.hovered.weak_bg_fill = CARD_HOVER;
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0, ACCENT);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT);
         v.widgets.active.bg_fill = ACCENT;
         v.widgets.active.weak_bg_fill = ACCENT;
         style.spacing.item_spacing = egui::vec2(10.0, 10.0);
@@ -124,7 +124,7 @@ impl Launcher {
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         let fill = if resp.hovered() { CARD_HOVER } else { CARD };
         let stroke = if resp.hovered() {
-            Stroke::new(1.5, ACCENT)
+            Stroke::new(1.5_f32, ACCENT)
         } else {
             Stroke::NONE
         };
@@ -162,7 +162,7 @@ impl Launcher {
             }
         });
         ui.add_space(8.0);
-        ui.label(RichText::new("Tipp: Mit Super+Shift+S startest du direkt die Bereichsauswahl.").weak());
+        ui.label(RichText::new("Tipp: Mit Super+Umschalt+S startest du direkt die Bereichsauswahl.").weak());
     }
 
     fn settings_tab(&mut self, ui: &mut Ui) {
@@ -256,8 +256,11 @@ impl Launcher {
                         .desired_width(f32::INFINITY),
                 );
                 if ui.button("Text kopieren").clicked() {
-                    let t = text.clone();
-                    ui.ctx().copy_text(t);
+                    let clean = crate::ocr::clean_ocr_text(text);
+                    match crate::clipboard::copy_text(&clean) {
+                        Ok(()) => self.status = "Text in die Zwischenablage kopiert".into(),
+                        Err(err) => self.status = format!("Kopieren fehlgeschlagen: {err}"),
+                    }
                 }
             }
         });

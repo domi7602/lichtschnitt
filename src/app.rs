@@ -15,7 +15,7 @@ use crate::capture::ScreenImage;
 use crate::clipboard;
 use crate::config::Config;
 use crate::export;
-use crate::geometry::{Pt, Rect};
+use crate::geometry::{Handle, Pt, Rect};
 use crate::ocr;
 use crate::render::{self, FontData};
 use crate::shapes::{
@@ -50,6 +50,11 @@ enum Active {
     Mosaic { start: Pt, cur: Pt },
 }
 
+enum SelDrag {
+    Move { origin_sel: Rect, origin_px: Pt },
+    Resize(Handle),
+}
+
 struct TextInput {
     pos: Pt,
     text: String,
@@ -70,7 +75,8 @@ pub struct App {
     stage: Stage,
     sel: Option<Rect>,
     drag_start: Option<Pt>,
-    tool: Tool,
+    sel_drag: Option<SelDrag>,
+    tool: Option<Tool>,
     color_idx: usize,
     width: f32,
     shapes: Vec<Shape>,
@@ -103,6 +109,15 @@ fn color32_alpha(rgb: Rgb, alpha: f32) -> Color32 {
 
 fn stroke(width: f32, color: Color32) -> Stroke {
     Stroke::new(width, color)
+}
+
+fn handle_cursor(h: Handle) -> CursorIcon {
+    match h {
+        Handle::TopLeft | Handle::BottomRight => CursorIcon::ResizeNwSe,
+        Handle::TopRight | Handle::BottomLeft => CursorIcon::ResizeNeSw,
+        Handle::Top | Handle::Bottom => CursorIcon::ResizeVertical,
+        Handle::Left | Handle::Right => CursorIcon::ResizeHorizontal,
+    }
 }
 
 fn tool_hint(tool: Tool) -> &'static str {
@@ -147,7 +162,8 @@ impl App {
             stage,
             sel,
             drag_start: None,
-            tool: Tool::Rect,
+            sel_drag: None,
+            tool: None,
             color_idx: 0,
             width: 3.0,
             shapes: Vec::new(),
@@ -255,18 +271,29 @@ impl App {
             match self.stage {
                 Stage::Selecting => CursorIcon::Crosshair,
                 Stage::Editing => {
-                    let hover_sel = ctx
-                        .input(|i| i.pointer.latest_pos())
-                        .zip(self.sel)
-                        .map(|(pos, sel)| {
-                            let px = Pt::new(pos.x * ppp, pos.y * ppp);
-                            sel.contains(px) && !ui_rects.iter().any(|r| r.contains(pos))
-                        })
-                        .unwrap_or(false);
-                    if hover_sel {
-                        CursorIcon::Crosshair
-                    } else {
-                        CursorIcon::Default
+                    let (latest, alt_down) =
+                        ctx.input(|i| (i.pointer.latest_pos(), i.modifiers.alt));
+                    match &self.sel_drag {
+                        Some(SelDrag::Move { .. }) => CursorIcon::Grabbing,
+                        Some(SelDrag::Resize(h)) => handle_cursor(*h),
+                        None => latest
+                            .zip(self.sel)
+                            .filter(|(pos, _)| !ui_rects.iter().any(|r| r.contains(*pos)))
+                            .map(|(pos, sel)| {
+                                let px = Pt::new(pos.x * ppp, pos.y * ppp);
+                                if let Some(h) = sel.hit_handle(px, 8.0 * ppp) {
+                                    handle_cursor(h)
+                                } else if sel.on_border(px, 6.0 * ppp)
+                                    || ((alt_down || self.tool.is_none()) && sel.contains(px))
+                                {
+                                    CursorIcon::Grab
+                                } else if sel.contains(px) {
+                                    CursorIcon::Crosshair
+                                } else {
+                                    CursorIcon::Default
+                                }
+                            })
+                            .unwrap_or(CursorIcon::Default),
                     }
                 }
             }
@@ -376,6 +403,25 @@ impl App {
                     color32(PALETTE[self.color_idx].1),
                 );
             }
+        }
+
+        // 8 Griffe zum Nachjustieren der Auswahl
+        for h in Handle::ALL {
+            let p = h.anchor(sel);
+            let center = pos2(p.x / ppp, p.y / ppp);
+            let handle_rect = EguiRect::from_center_size(center, vec2(8.0, 8.0));
+            painter.rect_filled(handle_rect, 1.5, Color32::WHITE);
+            painter.rect_stroke(handle_rect, 1.5, stroke(1.5, ACCENT), StrokeKind::Middle);
+        }
+
+        if self.sel_drag.is_some() {
+            let label = format!("{} × {}", sel.w.round() as i32, sel.h.round() as i32);
+            let pos = if r.top() >= 28.0 {
+                pos2(r.left(), r.top() - 26.0)
+            } else {
+                pos2(r.left() + 4.0, r.top() + 6.0)
+            };
+            draw_pill(painter, &label, pos);
         }
     }
 
@@ -522,24 +568,35 @@ impl App {
                     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                     ui.vertical(|ui| {
                         ui.horizontal(|ui| {
+                            if ui
+                                .selectable_label(self.tool.is_none(), "Verschieben")
+                                .on_hover_text("Auswahl verschieben (Standard)")
+                                .clicked()
+                            {
+                                self.tool = None;
+                            }
                             for tool in Tool::ALL {
                                 if ui
-                                    .selectable_label(self.tool == tool, tool.label())
+                                    .selectable_label(self.tool == Some(tool), tool.label())
                                     .on_hover_text(tool_hint(tool))
                                     .clicked()
                                 {
-                                    self.tool = tool;
+                                    self.tool = if self.tool == Some(tool) {
+                                        None
+                                    } else {
+                                        Some(tool)
+                                    };
                                 }
                             }
                             ui.separator();
                             let undo = ui
-                                .add_enabled(!self.shapes.is_empty(), egui::Button::new("Undo"))
+                                .add_enabled(!self.shapes.is_empty(), egui::Button::new("Rückgängig"))
                                 .on_hover_text("Letzte Annotation zurücknehmen (Strg+Z)");
                             if undo.clicked() {
                                 self.queued = Some(Action::Undo);
                             }
                             let redo = ui
-                                .add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"))
+                                .add_enabled(!self.redo.is_empty(), egui::Button::new("Wiederholen"))
                                 .on_hover_text(
                                     "Zurückgenommene Annotation wiederherstellen (Strg+Umschalt+Z)",
                                 );
@@ -680,6 +737,7 @@ impl App {
 
     fn show_ocr_panel(&mut self, ctx: &Context, ui_rects: &mut Vec<EguiRect>) {
         let mut copy_clicked = false;
+        let mut copy_joined_clicked = false;
         let mut save_clicked = false;
         let mut close_clicked = false;
         let area = egui::Area::new(Id::new("ocr_panel"))
@@ -718,6 +776,18 @@ impl App {
                             if ui
                                 .add_enabled(
                                     !text.trim().is_empty(),
+                                    egui::Button::new("Fließtext kopieren"),
+                                )
+                                .on_hover_text(
+                                    "Zeilenumbrüche innerhalb von Absätzen zu Leerzeichen zusammenfügen",
+                                )
+                                .clicked()
+                            {
+                                copy_joined_clicked = true;
+                            }
+                            if ui
+                                .add_enabled(
+                                    !text.trim().is_empty(),
                                     egui::Button::new("Als .txt speichern"),
                                 )
                                 .clicked()
@@ -733,11 +803,20 @@ impl App {
         });
         ui_rects.push(resp.response.rect);
 
-        if copy_clicked {
+        if copy_clicked || copy_joined_clicked {
             if let Some(text) = self.ocr_panel.take() {
-                match clipboard::copy_text(&text) {
+                let to_copy = if copy_joined_clicked {
+                    ocr::join_wrapped_lines(&text)
+                } else {
+                    ocr::clean_ocr_text(&text)
+                };
+                match clipboard::copy_text(&to_copy) {
                     Ok(()) => self.toast_msg(
-                        "Text in die Zwischenablage kopiert".into(),
+                        if copy_joined_clicked {
+                            "Fließtext in die Zwischenablage kopiert".into()
+                        } else {
+                            "Text in die Zwischenablage kopiert".into()
+                        },
                         Duration::from_secs(2),
                     ),
                     Err(err) => {
@@ -984,10 +1063,20 @@ impl App {
                     if let Some(p) = press_pos.or(pos) {
                         if !blocked(p) {
                             let press_px = Pt::new(p.x * ppp, p.y * ppp);
-                            if sel.contains(press_px) {
-                                {
+                            let alt_down = ctx.input(|i| i.modifiers.alt);
+                            if let Some(handle) = sel.hit_handle(press_px, 8.0 * ppp) {
+                                self.sel_drag = Some(SelDrag::Resize(handle));
+                            } else if sel.on_border(press_px, 6.0 * ppp)
+                                || ((alt_down || self.tool.is_none()) && sel.contains(press_px))
+                            {
+                                self.sel_drag = Some(SelDrag::Move {
+                                    origin_sel: sel,
+                                    origin_px: press_px,
+                                });
+                            } else if sel.contains(press_px) {
+                                if let Some(tool) = self.tool {
                                     let local = Pt::new(press_px.x - sel.x, press_px.y - sel.y);
-                                    match self.tool {
+                                    match tool {
                                         Tool::Text => {
                                             if self.font.is_none() {
                                                 self.toast_error(
@@ -1045,7 +1134,36 @@ impl App {
                     }
                 }
                 if down {
-                    if let (Some(active), Some(pix), Some(sel)) = (&mut self.active, px, self.sel) {
+                    if let (Some(sel_drag), Some(pix)) = (&self.sel_drag, px) {
+                        let max_w = self.screen.width as f32;
+                        let max_h = self.screen.height as f32;
+                        match *sel_drag {
+                            SelDrag::Move {
+                                origin_sel,
+                                origin_px,
+                            } => {
+                                let dx = pix.x - origin_px.x;
+                                let dy = pix.y - origin_px.y;
+                                self.sel = Some(origin_sel.move_clamped(dx, dy, max_w, max_h));
+                            }
+                            SelDrag::Resize(handle) => {
+                                let new_sel = sel.resize_handle(handle, pix, 12.0, max_w, max_h);
+                                let shift_x = sel.x - new_sel.x;
+                                let shift_y = sel.y - new_sel.y;
+                                if shift_x != 0.0 || shift_y != 0.0 {
+                                    for s in &mut self.shapes {
+                                        s.translate(shift_x, shift_y);
+                                    }
+                                    for s in &mut self.redo {
+                                        s.translate(shift_x, shift_y);
+                                    }
+                                }
+                                self.sel = Some(new_sel);
+                            }
+                        }
+                    } else if let (Some(active), Some(pix), Some(sel)) =
+                        (&mut self.active, px, self.sel)
+                    {
                         let local = Pt::new(pix.x - sel.x, pix.y - sel.y);
                         match active {
                             Active::Rect { cur, .. }
@@ -1061,6 +1179,7 @@ impl App {
                     }
                 }
                 if released {
+                    self.sel_drag = None;
                     if let Some(active) = self.active.take() {
                         if let Some(shape) = self.shape_from_active(&active) {
                             if shape_is_valid(&shape) {
@@ -1172,7 +1291,7 @@ impl App {
         let Some(sel) = self.sel else {
             return;
         };
-        let png = match render::base_crop_png(&self.screen, sel, self.config.ocr_scale) {
+        let png = match render::ocr_crop_png(&self.screen, sel, self.config.ocr_scale) {
             Ok(png) => png,
             Err(err) => {
                 self.toast_error(err);
@@ -1229,6 +1348,8 @@ impl App {
                 self.stage = Stage::Selecting;
                 self.sel = None;
                 self.drag_start = None;
+                self.sel_drag = None;
+                self.tool = None;
                 self.shapes.clear();
                 self.redo.clear();
                 self.active = None;

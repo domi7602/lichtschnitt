@@ -146,6 +146,37 @@ pub enum Shape {
     },
 }
 
+impl Shape {
+    /// Verschiebt eine Form um `(dx, dy)` in lokalen Bildpixeln.
+    pub fn translate(&mut self, dx: f32, dy: f32) {
+        if dx == 0.0 && dy == 0.0 {
+            return;
+        }
+        match self {
+            Shape::Rect { rect, .. } | Shape::Ellipse { rect, .. } | Shape::Mosaic { rect, .. } => {
+                rect.x += dx;
+                rect.y += dy;
+            }
+            Shape::Arrow { from, to, .. } => {
+                from.x += dx;
+                from.y += dy;
+                to.x += dx;
+                to.y += dy;
+            }
+            Shape::Pen { points, .. } | Shape::Marker { points, .. } => {
+                for p in points {
+                    p.x += dx;
+                    p.y += dy;
+                }
+            }
+            Shape::Text { pos, .. } => {
+                pos.x += dx;
+                pos.y += dy;
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrowGeom {
     /// Ende des Schafts; der Pfeilkopf übernimmt die Spitze.

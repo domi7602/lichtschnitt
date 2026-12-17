@@ -143,7 +143,68 @@ pub fn scale_pixmap(pm: &Pixmap, scale: f32) -> Result<Pixmap, String> {
     Ok(out)
 }
 
-/// Skaliert PNG-Bytes (z. B. für `--ocr datei.png`).
+const OCR_PADDING: u32 = 16;
+
+/// Bereitet ein Bild für Tesseract vor: Graustufen, automatische Invertierung
+/// bei dunklem Hintergrund (Dark Mode) und ein weißer Rand (Quiet Zone), damit
+/// Buchstaben am Bildrand nicht abgeschnitten werden.
+pub fn prepare_ocr_pixmap(pm: &Pixmap) -> Result<Pixmap, String> {
+    let w = pm.width();
+    let h = pm.height();
+    let src = pm.data();
+    let mut lumas = Vec::with_capacity((w * h) as usize);
+    let mut sum: u64 = 0;
+
+    for px in src.chunks_exact(4) {
+        // Premultiplied RGBA auf weißen Hintergrund komponieren
+        let inv_a = 255 - px[3];
+        let r = px[0].saturating_add(inv_a) as u32;
+        let g = px[1].saturating_add(inv_a) as u32;
+        let b = px[2].saturating_add(inv_a) as u32;
+        let luma = ((299 * r + 587 * g + 114 * b + 500) / 1000).min(255) as u8;
+        lumas.push(luma);
+        sum += luma as u64;
+    }
+
+    let mean = if lumas.is_empty() {
+        255
+    } else {
+        sum / lumas.len() as u64
+    };
+    let invert = mean < 128;
+
+    let out_w = w
+        .checked_add(OCR_PADDING * 2)
+        .ok_or_else(|| "Bild ist für OCR-Rand zu groß".to_string())?;
+    let out_h = h
+        .checked_add(OCR_PADDING * 2)
+        .ok_or_else(|| "Bild ist für OCR-Rand zu groß".to_string())?;
+    let mut out =
+        Pixmap::new(out_w, out_h).ok_or_else(|| "Bild ist zu groß für OCR".to_string())?;
+    out.fill(Color::WHITE);
+
+    let dst = out.data_mut();
+    let out_stride = out_w as usize * 4;
+    let pad = OCR_PADDING as usize;
+
+    for y in 0..h as usize {
+        let row_src = &lumas[y * w as usize..(y + 1) * w as usize];
+        let row_dst = &mut dst[(y + pad) * out_stride + pad * 4..];
+        for (x, &luma) in row_src.iter().enumerate() {
+            let v = if invert { 255 - luma } else { luma };
+            let off = x * 4;
+            row_dst[off] = v;
+            row_dst[off + 1] = v;
+            row_dst[off + 2] = v;
+            row_dst[off + 3] = 255;
+        }
+    }
+
+    Ok(out)
+}
+
+/// Skaliert PNG-Bytes (z. B. für Tests).
+#[allow(dead_code)]
 pub fn scale_png_bytes(png: &[u8], scale: f32) -> Result<Vec<u8>, String> {
     let pm = Pixmap::decode_png(png).map_err(|err| format!("PNG nicht lesbar: {err}"))?;
     let scaled = scale_pixmap(&pm, scale)?;
@@ -152,11 +213,32 @@ pub fn scale_png_bytes(png: &[u8], scale: f32) -> Result<Vec<u8>, String> {
         .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
 }
 
-/// Nur der unannotierte Ausschnitt als PNG – Grundlage für die Texterkennung.
-/// `scale` vergrößert den Ausschnitt vor der Übergabe an Tesseract.
+/// Skaliert PNG-Bytes und bereitet sie für Tesseract auf (für `--ocr datei.png`).
+pub fn prepare_ocr_png_bytes(png: &[u8], scale: f32) -> Result<Vec<u8>, String> {
+    let pm = Pixmap::decode_png(png).map_err(|err| format!("PNG nicht lesbar: {err}"))?;
+    let scaled = scale_pixmap(&pm, scale)?;
+    let prepared = prepare_ocr_pixmap(&scaled)?;
+    prepared
+        .encode_png()
+        .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
+}
+
+/// Nur der unannotierte Ausschnitt als PNG.
+/// `scale` vergrößert den Ausschnitt.
+#[allow(dead_code)]
 pub fn base_crop_png(screen: &ScreenImage, sel: Rect, scale: f32) -> Result<Vec<u8>, String> {
     let pm = base_crop_pixmap(screen, sel)?;
     let pm = scale_pixmap(&pm, scale)?;
+    pm.encode_png()
+        .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
+}
+
+/// Unannotierter Ausschnitt als PNG, zusätzlich für Tesseract aufbereitet
+/// (Skalierung, Graustufen, Dark-Mode-Invertierung, weißer Rand).
+pub fn ocr_crop_png(screen: &ScreenImage, sel: Rect, scale: f32) -> Result<Vec<u8>, String> {
+    let pm = base_crop_pixmap(screen, sel)?;
+    let pm = scale_pixmap(&pm, scale)?;
+    let pm = prepare_ocr_pixmap(&pm)?;
     pm.encode_png()
         .map_err(|err| format!("PNG-Kodierung fehlgeschlagen: {err}"))
 }
@@ -626,6 +708,39 @@ mod tests {
     #[test]
     fn scale_png_bytes_lehnt_kaputte_daten_ab() {
         assert!(scale_png_bytes(b"kein png", 1.5).is_err());
+    }
+
+    #[test]
+    fn prepare_ocr_pixmap_invertiert_dunkle_bilder_und_ergaenzt_rand() {
+        let mut dark = Pixmap::new(10, 10).unwrap();
+        dark.fill(Color::from_rgba8(20, 20, 20, 255));
+        let out = prepare_ocr_pixmap(&dark).unwrap();
+        assert_eq!(out.width(), 10 + OCR_PADDING * 2);
+        assert_eq!(out.height(), 10 + OCR_PADDING * 2);
+        // Rand oben links ist weiß
+        let corner = out.pixel(0, 0).unwrap();
+        assert_eq!(
+            [corner.red(), corner.green(), corner.blue(), corner.alpha()],
+            [255, 255, 255, 255]
+        );
+        // Inneres wurde von 20 auf 235 invertiert
+        let center = out.pixel(OCR_PADDING + 2, OCR_PADDING + 2).unwrap();
+        assert_eq!(
+            [center.red(), center.green(), center.blue(), center.alpha()],
+            [235, 235, 235, 255]
+        );
+    }
+
+    #[test]
+    fn prepare_ocr_pixmap_laesst_helle_bilder_uninvertiert() {
+        let mut light = Pixmap::new(8, 8).unwrap();
+        light.fill(Color::from_rgba8(240, 240, 240, 255));
+        let out = prepare_ocr_pixmap(&light).unwrap();
+        let center = out.pixel(OCR_PADDING + 1, OCR_PADDING + 1).unwrap();
+        assert_eq!(
+            [center.red(), center.green(), center.blue(), center.alpha()],
+            [240, 240, 240, 255]
+        );
     }
 
     #[test]

@@ -112,7 +112,6 @@ Abgedeckt sind Geometrie, Dateinamen/Kollisionen, Konfigurations-Rundreise sowie
 
 - Nur X11; Wayland braucht Portale und eine eigene Capture-/Clipboard-Schicht.
 - Ein Bildschirm (die Auswahl öffnet auf dem aktuellen Monitor).
-- Die Auswahl lässt sich nach dem Aufziehen nicht mehr an den Kanten ziehen – `Neu`/`Rücktaste` verwirft sie und startet neu.
 - Text wird einzeilig eingegeben; das Mosaik arbeitet mit festen 12-Pixel-Blöcken.
 - OCR auf dem unannotierten Bild; Markierungen über Text werden nicht mitgelesen.
 

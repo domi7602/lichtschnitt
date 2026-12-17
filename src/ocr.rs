@@ -44,9 +44,7 @@ pub fn ocr_file(path: &Path, languages: &str, psm: u32) -> Result<String, OcrErr
         Err(err) => Err(OcrError::Failed(err.to_string())),
         Ok(out) => {
             if out.status.success() {
-                Ok(String::from_utf8_lossy(&out.stdout)
-                    .trim_end_matches(['\n', '\r', ' ', '\t'])
-                    .to_string())
+                Ok(clean_ocr_text(&String::from_utf8_lossy(&out.stdout)))
             } else {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 let msg = stderr.trim();
@@ -60,17 +58,68 @@ pub fn ocr_file(path: &Path, languages: &str, psm: u32) -> Result<String, OcrErr
     }
 }
 
-/// Erkennt Text in einer Bilddatei mit den Einstellungen aus der
-/// Konfiguration. PNGs werden vorher um `ocr_scale` vergrößert (Tesseract
-/// erkennt kleine Bildschirmschrift auf hochskalierten Bildern deutlich
-/// besser); andere Formate gehen unverändert an Tesseract.
-pub fn ocr_path(path: &Path, config: &Config) -> Result<String, OcrError> {
-    let scale = config.ocr_scale;
-    if scale.is_finite() && scale > 1.01 {
-        if let Ok(bytes) = fs::read(path) {
-            if let Ok(scaled) = crate::render::scale_png_bytes(&bytes, scale) {
-                return ocr_png_bytes(&scaled, &config.ocr_languages, config.ocr_psm);
+/// Bereinigt rohe Tesseract-Ausgabe:
+/// - entfernt Form-Feed (`\x0c`) und `\r`
+/// - entfernt Leerzeichen am Zeilenende
+/// - fasst mehrere Leerzeilen auf maximal eine zusammen
+/// - entfernt führende und abschließende Leerzeilen
+pub fn clean_ocr_text(raw: &str) -> String {
+    let normalized = raw.replace("\r\n", "\n").replace(['\r', '\x0c'], "");
+    let mut lines: Vec<&str> = Vec::new();
+    let mut blank_run = 0usize;
+
+    for line in normalized.lines() {
+        let trimmed = line.trim_end();
+        if trimmed.is_empty() {
+            if !lines.is_empty() && blank_run == 0 {
+                lines.push("");
+                blank_run = 1;
             }
+        } else {
+            lines.push(trimmed);
+            blank_run = 0;
+        }
+    }
+
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+
+    lines.join("\n")
+}
+
+/// Fügt umgebrochene Zeilen innerhalb von Absätzen zu Fließtext zusammen;
+/// Leerzeilen zwischen Absätzen bleiben erhalten.
+pub fn join_wrapped_lines(text: &str) -> String {
+    let cleaned = clean_ocr_text(text);
+    let mut paragraphs: Vec<String> = Vec::new();
+    let mut current: Vec<&str> = Vec::new();
+
+    for line in cleaned.lines() {
+        if line.is_empty() {
+            if !current.is_empty() {
+                paragraphs.push(current.join(" "));
+                current.clear();
+            }
+        } else {
+            current.push(line.trim());
+        }
+    }
+    if !current.is_empty() {
+        paragraphs.push(current.join(" "));
+    }
+
+    paragraphs.join("\n\n")
+}
+
+/// Erkennt Text in einer Bilddatei mit den Einstellungen aus der
+/// Konfiguration. PNGs werden vorab skaliert und für Tesseract aufbereitet
+/// (Graustufen, Dark-Mode-Invertierung, Rand); andere Formate gehen
+/// unverändert an Tesseract.
+pub fn ocr_path(path: &Path, config: &Config) -> Result<String, OcrError> {
+    if let Ok(bytes) = fs::read(path) {
+        if let Ok(prepared) = crate::render::prepare_ocr_png_bytes(&bytes, config.ocr_scale) {
+            return ocr_png_bytes(&prepared, &config.ocr_languages, config.ocr_psm);
         }
     }
     ocr_file(path, &config.ocr_languages, config.ocr_psm)
@@ -96,4 +145,24 @@ pub fn ocr_png_bytes(png: &[u8], languages: &str, psm: u32) -> Result<String, Oc
         .and_then(|_| ocr_file(&input, languages, psm));
     let _ = fs::remove_dir_all(&dir);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_ocr_text_entfernt_muell_und_leere_raender() {
+        let raw = "\n  \r\nHallo Welt   \r\n\n\n\nZweite Zeile\t \n\x0c\n";
+        assert_eq!(clean_ocr_text(raw), "Hallo Welt\n\nZweite Zeile");
+    }
+
+    #[test]
+    fn join_wrapped_lines_verbindet_absaetze_sauber() {
+        let text = "Erste Zeile\n  zweite Zeile\n\nNeuer Absatz\nmit Fortsetzung";
+        assert_eq!(
+            join_wrapped_lines(text),
+            "Erste Zeile zweite Zeile\n\nNeuer Absatz mit Fortsetzung"
+        );
+    }
 }

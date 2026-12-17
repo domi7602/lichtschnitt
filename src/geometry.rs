@@ -89,9 +89,133 @@ impl Rect {
     pub fn is_usable(&self) -> bool {
         self.w >= MIN_SELECTION && self.h >= MIN_SELECTION
     }
+
+    /// Verschiebt das Rechteck um `(dx, dy)`, behält Größe bei und klemmt
+    /// es in `[0, max_w] × [0, max_h]`.
+    pub fn move_clamped(&self, dx: f32, dy: f32, max_w: f32, max_h: f32) -> Self {
+        let max_x = (max_w - self.w).max(0.0);
+        let max_y = (max_h - self.h).max(0.0);
+        Self {
+            x: (self.x + dx).clamp(0.0, max_x),
+            y: (self.y + dy).clamp(0.0, max_y),
+            w: self.w.min(max_w),
+            h: self.h.min(max_h),
+        }
+    }
+
+    /// Zieht einen der 8 Griffe an `pos`, hält dabei `min_size` ein und
+    /// klemmt auf `[0, max_w] × [0, max_h]`.
+    pub fn resize_handle(
+        &self,
+        handle: Handle,
+        pos: Pt,
+        min_size: f32,
+        max_w: f32,
+        max_h: f32,
+    ) -> Self {
+        let min_s = min_size.max(1.0);
+        let mut x0 = self.x;
+        let mut y0 = self.y;
+        let mut x1 = self.right();
+        let mut y1 = self.bottom();
+        let px = pos.x.clamp(0.0, max_w);
+        let py = pos.y.clamp(0.0, max_h);
+
+        match handle {
+            Handle::TopLeft | Handle::Left | Handle::BottomLeft => {
+                x0 = px.min(x1 - min_s).max(0.0);
+            }
+            Handle::TopRight | Handle::Right | Handle::BottomRight => {
+                x1 = px.max(x0 + min_s).min(max_w);
+            }
+            Handle::Top | Handle::Bottom => {}
+        }
+
+        match handle {
+            Handle::TopLeft | Handle::Top | Handle::TopRight => {
+                y0 = py.min(y1 - min_s).max(0.0);
+            }
+            Handle::BottomLeft | Handle::Bottom | Handle::BottomRight => {
+                y1 = py.max(y0 + min_s).min(max_h);
+            }
+            Handle::Left | Handle::Right => {}
+        }
+
+        Self {
+            x: x0,
+            y: y0,
+            w: (x1 - x0).max(min_s),
+            h: (y1 - y0).max(min_s),
+        }
+    }
+
+    /// Prüft, ob `p` innerhalb `radius` auf einem der 8 Griffe liegt (Ecken zuerst).
+    pub fn hit_handle(&self, p: Pt, radius: f32) -> Option<Handle> {
+        Handle::ALL
+            .into_iter()
+            .find(|h| h.anchor(*self).dist(p) <= radius)
+    }
+
+    /// Prüft, ob `p` nahe am Rahmen des Rechtecks liegt (zum Verschieben).
+    pub fn on_border(&self, p: Pt, margin: f32) -> bool {
+        let outer = Self::new(
+            self.x - margin,
+            self.y - margin,
+            self.w + margin * 2.0,
+            self.h + margin * 2.0,
+        );
+        let inner = Self::new(
+            self.x + margin,
+            self.y + margin,
+            (self.w - margin * 2.0).max(0.0),
+            (self.h - margin * 2.0).max(0.0),
+        );
+        outer.contains(p) && !inner.contains(p)
+    }
 }
 
 pub const MIN_SELECTION: f32 = 3.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Handle {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    Top,
+    Bottom,
+    Left,
+    Right,
+}
+
+impl Handle {
+    /// Ecken vor Kanten, damit kleine Auswahlen an den Ecken greifbar bleiben.
+    pub const ALL: [Handle; 8] = [
+        Handle::TopLeft,
+        Handle::TopRight,
+        Handle::BottomLeft,
+        Handle::BottomRight,
+        Handle::Top,
+        Handle::Bottom,
+        Handle::Left,
+        Handle::Right,
+    ];
+
+    pub fn anchor(&self, r: Rect) -> Pt {
+        let mx = r.x + r.w * 0.5;
+        let my = r.y + r.h * 0.5;
+        match self {
+            Handle::TopLeft => Pt::new(r.x, r.y),
+            Handle::Top => Pt::new(mx, r.y),
+            Handle::TopRight => Pt::new(r.right(), r.y),
+            Handle::Right => Pt::new(r.right(), my),
+            Handle::BottomRight => Pt::new(r.right(), r.bottom()),
+            Handle::Bottom => Pt::new(mx, r.bottom()),
+            Handle::BottomLeft => Pt::new(r.x, r.bottom()),
+            Handle::Left => Pt::new(r.x, my),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -132,5 +256,40 @@ mod tests {
     fn usable_lehnt_winzige_auswahl_ab() {
         assert!(!Rect::new(0.0, 0.0, 2.0, 50.0).is_usable());
         assert!(Rect::new(0.0, 0.0, 3.0, 3.0).is_usable());
+    }
+
+    #[test]
+    fn move_clamped_haelt_groesse_und_bildgrenzen() {
+        let r = Rect::new(50.0, 40.0, 100.0, 60.0);
+        assert_eq!(
+            r.move_clamped(30.0, -10.0, 300.0, 200.0),
+            Rect::new(80.0, 30.0, 100.0, 60.0)
+        );
+        // Klemmt an oberen/rechten Rand
+        assert_eq!(
+            r.move_clamped(500.0, -200.0, 300.0, 200.0),
+            Rect::new(200.0, 0.0, 100.0, 60.0)
+        );
+    }
+
+    #[test]
+    fn resize_handle_passt_kanten_an_und_unterschreitet_min_nicht() {
+        let r = Rect::new(100.0, 100.0, 80.0, 60.0);
+        let resized = r.resize_handle(Handle::TopLeft, Pt::new(60.0, 80.0), 8.0, 500.0, 500.0);
+        assert_eq!(resized, Rect::new(60.0, 80.0, 120.0, 80.0));
+
+        // Zu weit nach rechts gezogen: Mindestbreite 8 bleibt erhalten
+        let clamped = r.resize_handle(Handle::Left, Pt::new(250.0, 120.0), 8.0, 500.0, 500.0);
+        assert_eq!(clamped, Rect::new(172.0, 100.0, 8.0, 60.0));
+    }
+
+    #[test]
+    fn hit_handle_und_on_border() {
+        let r = Rect::new(100.0, 100.0, 80.0, 60.0);
+        assert_eq!(r.hit_handle(Pt::new(101.0, 99.0), 8.0), Some(Handle::TopLeft));
+        assert_eq!(r.hit_handle(Pt::new(140.0, 161.0), 8.0), Some(Handle::Bottom));
+        assert_eq!(r.hit_handle(Pt::new(140.0, 130.0), 8.0), None);
+        assert!(r.on_border(Pt::new(120.0, 101.0), 6.0));
+        assert!(!r.on_border(Pt::new(140.0, 130.0), 6.0));
     }
 }
